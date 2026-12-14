@@ -1,61 +1,49 @@
 import streamlit as st
-from openpyxl import Workbook, load_workbook
-import pandas as pd
+
+from processamento import ler_arquivo, para_excel, preparar, reais
 
 st.set_page_config(page_title="Controle Financeiro", layout="centered")
-
 st.title("💰 Sistema de Controle Financeiro")
-
-# Upload de arquivo
 
 arquivo = st.file_uploader("Envie um arquivo (.txt ou .xlsx)", type=["txt", "xlsx"])
 
-def processar_txt(file):
-    dados = []
-    for linha in file:
-        linha = linha.decode("utf-8")
-        itens = [item.strip() for item in linha.split(",")]
-        if any(itens):
-            dados.append(itens)
-    return pd.DataFrame(dados)
+if not arquivo:
+    st.info("O arquivo precisa ter uma coluna 'Valor'. Veja o exemplo em anotações.txt.")
+    st.stop()
 
-def processar_excel(file):
-    wb = load_workbook(file)
-    ws = wb.active
-    
-    dados = list(ws.values)
-    return pd.DataFrame(dados[1:], columns=dados[0])
+try:
+    df = preparar(ler_arquivo(arquivo, arquivo.name))
+except Exception as erro:
+    st.error(f"Não foi possível ler o arquivo: {erro}")
+    st.stop()
 
-# Processamento
+if "Status" in df.columns:
+    opcoes = sorted(df["Status"].dropna().astype(str).unique())
+    escolhidos = st.multiselect("Status", opcoes, default=opcoes)
+    df = df[df["Status"].isna() | df["Status"].astype(str).isin(escolhidos)]
 
-if arquivo:
-    if arquivo.name.endswith(".txt"):
-        df = processar_txt(arquivo)
-    else:
-        df = processar_excel(arquivo)
+st.subheader("💰 Resumo")
+colunas = st.columns(3)
+colunas[0].metric("Total", reais(df["Valor"].sum()))
+if "Status" in df.columns:
+    colunas[1].metric("Pendente", reais(df.loc[df["Status"] == "Pendente", "Valor"].sum()))
+    colunas[2].metric("Pago", reais(df.loc[df["Status"] == "Pago", "Valor"].sum()))
 
-    st.subheader("📊 Dados carregados")
-    st.dataframe(df)
+invalidos = int(df["Valor"].isna().sum())
+if invalidos:
+    st.warning(f"{invalidos} linha(s) sem valor válido ficaram fora do total.")
 
-    # Cálculo
+st.subheader("📊 Dados")
+st.dataframe(df, hide_index=True)
 
-    try:
-        df.iloc[:, 2] = pd.to_numeric(df.iloc[:, 2], errors='coerce')
-        total = df.iloc[:, 2].sum()
+if "Fornecedor" in df.columns:
+    st.subheader("Gastos por fornecedor")
+    st.bar_chart(df.groupby("Fornecedor")["Valor"].sum())
 
-        st.subheader("💰 Resumo")
-        st.write(f"Total: R$ {total:.2f}")
-
-        st.bar_chart(df.iloc[:, 2])
-
-    except:
-        st.warning("Não foi possível calcular automaticamente os valores.")
-
-    # Download
-
-    st.download_button(
-        label="📥 Baixar dados em CSV",
-        data=df.to_csv(index=False),
-        file_name="relatorio.csv",
-        mime="text/csv"
-    )
+st.download_button("📥 Baixar CSV", df.to_csv(index=False).encode("utf-8-sig"), "relatorio.csv", "text/csv")
+st.download_button(
+    "📥 Baixar Excel",
+    para_excel(df),
+    "relatorio.xlsx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
